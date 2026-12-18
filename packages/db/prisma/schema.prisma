@@ -1,0 +1,712 @@
+// AAKRUTI database — Phase 0: people, RBAC, sessions, refresh tokens, audit.
+// Phase 2: workplace geofence, schedule settings, registered phones, attendance.
+// Phases 3–5: corrections, leave & holidays, comp-off, salary, documents, notifications.
+// Conventions: UTC timestamps, money in paise (Int), soft deletes via status/dates.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- Organisation ----------
+
+/// A workshop / branch. One today; more later without schema changes.
+model Workplace {
+  id       String @id @default(uuid(7)) @db.Uuid
+  name     String
+  timezone String @default("Asia/Kolkata")
+
+  /// Geofence centre and radius. Check-in is refused until the admin sets a location.
+  latitude             Float?
+  longitude            Float?
+  radiusMeters         Int     @default(100)
+  /// GPS readings less precise than this are refused (phone must get a better fix).
+  maxGpsAccuracyMeters Int     @default(150)
+  /// Testing only: the admin can show the check-in QR on their own screen, and the location check is skipped (sessions flagged "test_mode").
+  testMode             Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users            User[]
+  userRoles        UserRole[]
+  scheduleSettings ScheduleSettings[]
+  sessions         AttendanceSession[]
+  nightShiftMarks  NightShiftMark[]
+  leaveTypes       LeaveType[]
+  holidays         Holiday[]
+  salaryRuns       SalaryRun[]
+
+  @@map("workplaces")
+}
+
+/// Shift rules. Effective-dated: a change never rewrites earlier days.
+/// Times are "HH:MM" in the workplace's local time (IST).
+model ScheduleSettings {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  workplaceId      String    @db.Uuid
+  workplace        Workplace @relation(fields: [workplaceId], references: [id], onDelete: Cascade)
+  effectiveFrom    DateTime  @db.Date
+  shiftStart       String    @default("09:00")
+  shiftEnd         String    @default("18:00")
+  lateGraceMinutes Int       @default(30)
+  earliestCheckIn  String    @default("08:00")
+  halfDayLine      String    @default("13:00")
+  autoCheckoutAt   String    @default("18:20")
+  nightStart       String    @default("19:00")
+  dayCutoff        String    @default("02:00")
+  /// [{ "start": "13:00", "end": "14:00" }, …]
+  breaks           Json
+  /// [{ "from": "22:00", "paise": 12000 }, …] — highest reached tier is paid.
+  nightPayTiers    Json
+  /// Days of week that are off: 0 = Sunday … 6 = Saturday.
+  weeklyOff        Int[]     @default([0])
+  createdById      String?   @db.Uuid
+  createdAt        DateTime  @default(now())
+
+  @@unique([workplaceId, effectiveFrom])
+  @@map("schedule_settings")
+}
+
+// ---------- People ----------
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum UserKind {
+  PERSON
+  KIOSK
+}
+
+model User {
+  id            String     @id @default(uuid(7)) @db.Uuid
+  kind          UserKind   @default(PERSON)
+  name          String
+  /// Staff log in with phone + PIN. 10-digit Indian mobile, no +91.
+  phone         String?    @unique
+  /// Admins log in with email + password (+ authenticator code).
+  email         String?    @unique
+  passwordHash  String?
+  pinHash       String?
+  /// The PIN, encrypted (AES-256-GCM) so the admin can look it up. The hash above is what login checks.
+  pinEnc        String?
+  designation   String?
+  locale        String     @default("en")
+  status        UserStatus @default(ACTIVE)
+  joinedOn      DateTime?  @db.Date
+  deactivatedAt DateTime?
+  /// Monthly salary in paise (admin-only). Daily rate = salary ÷ 30.
+  salaryPaise   Int?
+
+  /// Admin two-factor (TOTP). Secret is encrypted at rest.
+  totpSecretEnc    String?
+  totpEnabledAt    DateTime?
+  /// Last accepted 30-second step, so a code can't be used twice.
+  totpLastUsedStep Int?
+
+  workplaceId String?    @db.Uuid
+  workplace   Workplace? @relation(fields: [workplaceId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  roles             UserRole[]
+  sessions          Session[]
+  backupCodes       TotpBackupCode[]
+  auditEntries      AuditLog[]          @relation("AuditActor")
+  devices           Device[]
+  attendance        AttendanceSession[]
+  nightMarks        NightShiftMark[]
+  corrections       CorrectionRequest[]
+  leaveLedger       LeaveLedgerEntry[]
+  leaveRequests     LeaveRequest[]
+  compOffs          CompOff[]
+  salaryLines       SalaryLine[]
+  salaryAdjustments SalaryAdjustment[]
+  documents         Document[]
+  workNotes         WorkNote[]
+  notifications     Notification[]
+  loginQrTokens     LoginQrToken[]
+
+  @@index([status])
+  @@map("users")
+}
+
+// ---------- RBAC ----------
+
+model Role {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  /// Stable key used in code and tokens, e.g. "admin", "staff", "supervisor".
+  key         String   @unique
+  name        String
+  description String?
+  /// System roles cannot be deleted.
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String @id @default(uuid(7)) @db.Uuid
+  /// e.g. "leave.approve.any" — defined in packages/core/src/rbac/permissions.ts
+  key         String @unique
+  description String
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String     @db.Uuid
+  permissionId String     @db.Uuid
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  userId      String     @db.Uuid
+  roleId      String     @db.Uuid
+  /// Null = role applies everywhere; set = only for that branch.
+  workplaceId String?    @db.Uuid
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  workplace   Workplace? @relation(fields: [workplaceId], references: [id], onDelete: Cascade)
+  createdAt   DateTime   @default(now())
+
+  @@unique([userId, roleId, workplaceId])
+  @@index([userId])
+  @@map("user_roles")
+}
+
+// ---------- Sessions & tokens ----------
+
+enum ClientType {
+  WEB
+  MOBILE
+  KIOSK
+}
+
+/// One per signed-in device. Every API call checks it is still active.
+model Session {
+  id            String     @id @default(uuid(7)) @db.Uuid
+  userId        String     @db.Uuid
+  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientType    ClientType @default(WEB)
+  deviceId      String?
+  userAgent     String?
+  ipAddress     String?
+  createdAt     DateTime   @default(now())
+  lastSeenAt    DateTime   @default(now())
+  /// Sliding expiry, pushed forward on each refresh.
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  revokedReason String?
+
+  refreshTokens RefreshToken[]
+
+  @@index([userId, revokedAt])
+  @@map("sessions")
+}
+
+/// Rotating refresh tokens. Only the SHA-256 hash is stored.
+model RefreshToken {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  sessionId    String    @db.Uuid
+  session      Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  tokenHash    String    @unique
+  createdAt    DateTime  @default(now())
+  expiresAt    DateTime
+  /// Set when exchanged for a new token. Using it again = theft → revoke session.
+  usedAt       DateTime?
+  replacedById String?   @db.Uuid
+
+  @@index([sessionId])
+  @@map("refresh_tokens")
+}
+
+model TotpBackupCode {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@map("totp_backup_codes")
+}
+
+/// For rate limiting logins per account and per IP.
+model LoginAttempt {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  identifier String
+  ipAddress  String?
+  success    Boolean
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  @@index([identifier, createdAt])
+  @@index([ipAddress, createdAt])
+  @@map("login_attempts")
+}
+
+// ---------- Activity log ----------
+
+model AuditLog {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  actorId    String?  @db.Uuid
+  actor      User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  /// e.g. "auth.login", "auth.logout", "staff.create", "leave.approve"
+  action     String
+  entityType String?
+  entityId   String?
+  before     Json?
+  after      Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ---------- Registered phones ----------
+
+enum DeviceStatus {
+  PENDING
+  APPROVED
+  REVOKED
+}
+
+/// A staff member's phone. The first one is approved automatically;
+/// a different phone stays PENDING until an admin approves it.
+model Device {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  userId       String       @db.Uuid
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Random id the app keeps on the phone (passkeys replace this later).
+  deviceKey    String
+  label        String?
+  status       DeviceStatus @default(PENDING)
+  createdAt    DateTime     @default(now())
+  approvedAt   DateTime?
+  approvedById String?      @db.Uuid
+  lastUsedAt   DateTime?
+
+  @@unique([userId, deviceKey])
+  @@index([userId, status])
+  @@map("devices")
+}
+
+// ---------- Attendance ----------
+
+enum CheckSource {
+  STAFF
+  ADMIN
+  AUTO
+}
+
+/// One row per staff member per work day (the day runs 02:00 → 02:00 IST).
+model AttendanceSession {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  userId      String    @db.Uuid
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workplaceId String    @db.Uuid
+  workplace   Workplace @relation(fields: [workplaceId], references: [id], onDelete: Cascade)
+  workDate    DateTime  @db.Date
+
+  checkInAt       DateTime
+  checkInSource   CheckSource
+  checkInLat      Float?
+  checkInLng      Float?
+  checkInAccuracy Float?
+  checkInDistance Float?
+  checkInDeviceId String?     @db.Uuid
+  checkInQrWindow Int?
+
+  checkOutAt       DateTime?
+  checkOutSource   CheckSource?
+  checkOutLat      Float?
+  checkOutLng      Float?
+  checkOutAccuracy Float?
+  checkOutDistance Float?
+  checkOutDeviceId String?      @db.Uuid
+  checkOutQrWindow Int?
+
+  /// Night shift switched on (by the staff toggle or an admin mark): skips the 6:20 pm auto check-out.
+  nightShift      Boolean      @default(false)
+  nightShiftSetBy CheckSource?
+  /// Night pay in paise, decided at check-out from the tiers (0 if none).
+  nightPayPaise   Int          @default(0)
+
+  /// e.g. "late", "early_leave", "half_day", "sunday", "auto_checkout", "weak_gps", "manual", "corrected"
+  flags        String[] @default([])
+  note         String?
+  /// Set when an admin changed the night pay by hand (with this note).
+  nightPayNote String?
+  /// Marks the admin chose not to count, e.g. ["half_day"] = counted as a full day. Kept when times are edited again.
+  waivedFlags  String[] @default([])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, workDate])
+  @@index([workplaceId, workDate])
+  @@map("attendance_sessions")
+}
+
+/// Admin marks night shift for one staff member (userId) or everyone (userId = null) on a date.
+model NightShiftMark {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workplaceId String    @db.Uuid
+  workplace   Workplace @relation(fields: [workplaceId], references: [id], onDelete: Cascade)
+  workDate    DateTime  @db.Date
+  userId      String?   @db.Uuid
+  user        User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdById String    @db.Uuid
+  createdAt   DateTime  @default(now())
+
+  @@index([workplaceId, workDate])
+  @@map("night_shift_marks")
+}
+
+// ---------- Corrections ----------
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// Staff asks to fix a day ("forgot to check out", "phone died"). Admin approves → the session is updated.
+model CorrectionRequest {
+  id                String        @id @default(uuid(7)) @db.Uuid
+  userId            String        @db.Uuid
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workplaceId       String        @db.Uuid
+  workDate          DateTime      @db.Date
+  requestedCheckIn  DateTime?
+  requestedCheckOut DateTime?
+  reason            String
+  /// Staff asks for the day to count as a full day (e.g. came in the afternoon but worked late into the night).
+  requestFullDay    Boolean       @default(false)
+  status            RequestStatus @default(PENDING)
+  decidedById       String?       @db.Uuid
+  decidedAt         DateTime?
+  decisionNote      String?
+  createdAt         DateTime      @default(now())
+
+  @@index([workplaceId, status])
+  @@index([userId, workDate])
+  @@map("correction_requests")
+}
+
+// ---------- Leave ----------
+
+enum LeaveBalanceKind {
+  /// Monthly credits, carry-forward, yearly reset (CL, SL).
+  LEDGER
+  /// Earned by Sunday work, each lapses after N days.
+  COMP_OFF
+  /// No balance (unpaid).
+  NONE
+}
+
+model LeaveType {
+  id                 String           @id @default(uuid(7)) @db.Uuid
+  workplaceId        String           @db.Uuid
+  workplace          Workplace        @relation(fields: [workplaceId], references: [id], onDelete: Cascade)
+  /// Stable code: CL, SL, COMP_OFF, UNPAID.
+  code               String
+  name               String
+  nameHi             String?
+  balanceKind        LeaveBalanceKind @default(LEDGER)
+  /// Days credited on the 1st of every month (LEDGER only).
+  monthlyCredit      Float            @default(0)
+  /// Unused days roll into next month (until the yearly reset on 1 January).
+  carryForward       Boolean          @default(true)
+  /// Counts as paid leave (unpaid leave is deducted from salary).
+  paid               Boolean          @default(true)
+  /// Restricted types may only be taken back-to-back with the codes in `clubbableWith`.
+  clubbingRestricted Boolean          @default(false)
+  clubbableWith      String[]         @default([])
+  active             Boolean          @default(true)
+  sortOrder          Int              @default(0)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  ledger   LeaveLedgerEntry[]
+  requests LeaveRequest[]
+
+  @@unique([workplaceId, code])
+  @@map("leave_types")
+}
+
+enum LedgerKind {
+  MONTHLY_CREDIT
+  MONTHLY_LAPSE
+  YEARLY_RESET
+  LEAVE_TAKEN
+  LEAVE_RETURNED
+  ADJUSTMENT
+}
+
+/// Leave balance = sum of entries. Credits are +, use is −. Never edited, only added.
+model LeaveLedgerEntry {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  userId      String     @db.Uuid
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  leaveTypeId String     @db.Uuid
+  leaveType   LeaveType  @relation(fields: [leaveTypeId], references: [id], onDelete: Cascade)
+  kind        LedgerKind
+  days        Float
+  /// "2026-10" for monthly entries, "2027" for the yearly reset — makes the jobs idempotent.
+  period      String?
+  requestId   String?    @db.Uuid
+  note        String?
+  createdById String?    @db.Uuid
+  createdAt   DateTime   @default(now())
+
+  @@unique([userId, leaveTypeId, kind, period])
+  @@index([userId, leaveTypeId])
+  @@map("leave_ledger")
+}
+
+enum HalfDayPart {
+  FIRST
+  SECOND
+}
+
+model LeaveRequest {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  userId       String        @db.Uuid
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workplaceId  String        @db.Uuid
+  leaveTypeId  String        @db.Uuid
+  leaveType    LeaveType     @relation(fields: [leaveTypeId], references: [id])
+  startDate    DateTime      @db.Date
+  endDate      DateTime      @db.Date
+  /// Set for a half-day request (startDate = endDate).
+  halfDay      HalfDayPart?
+  /// Leave days, not counting Sundays and holidays inside the range.
+  days         Float
+  /// Decided at approval: covered by balance vs. beyond balance (deducted).
+  paidDays     Float         @default(0)
+  unpaidDays   Float         @default(0)
+  reason       String?
+  status       RequestStatus @default(PENDING)
+  decidedById  String?       @db.Uuid
+  decidedAt    DateTime?
+  decisionNote String?
+  createdAt    DateTime      @default(now())
+
+  compOffs CompOff[]
+
+  @@index([workplaceId, status])
+  @@index([userId, startDate])
+  @@map("leave_requests")
+}
+
+enum CompOffStatus {
+  AVAILABLE
+  USED
+  LAPSED
+}
+
+/// One day off earned by 4+ hours of Sunday work. Lapses after 60 days.
+model CompOff {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  userId    String        @db.Uuid
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId String        @unique @db.Uuid
+  earnedOn  DateTime      @db.Date
+  expiresOn DateTime      @db.Date
+  status    CompOffStatus @default(AVAILABLE)
+  requestId String?       @db.Uuid
+  request   LeaveRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  createdAt DateTime      @default(now())
+
+  @@index([userId, status])
+  @@map("comp_offs")
+}
+
+/// Festival holidays: paid, never counted as leave or absence.
+model Holiday {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workplaceId String    @db.Uuid
+  workplace   Workplace @relation(fields: [workplaceId], references: [id], onDelete: Cascade)
+  date        DateTime  @db.Date
+  name        String
+  /// NATIONAL holidays (26 Jan, 15 Aug, 2 Oct) are added automatically every year; FESTIVAL ones by the admin.
+  kind        String    @default("FESTIVAL")
+  createdAt   DateTime  @default(now())
+
+  @@unique([workplaceId, date])
+  @@map("holidays")
+}
+
+// ---------- Salary ----------
+
+enum SalaryRunStatus {
+  DRAFT
+  LOCKED
+}
+
+/// One per workplace per month. Lines are recalculated while DRAFT; frozen once LOCKED.
+model SalaryRun {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  workplaceId String          @db.Uuid
+  workplace   Workplace       @relation(fields: [workplaceId], references: [id], onDelete: Cascade)
+  /// "2026-10"
+  month       String
+  status      SalaryRunStatus @default(DRAFT)
+  lockedAt    DateTime?
+  lockedById  String?         @db.Uuid
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  lines       SalaryLine[]
+  adjustments SalaryAdjustment[]
+
+  @@unique([workplaceId, month])
+  @@map("salary_runs")
+}
+
+/// A staff member's payslip for the month. `breakdown` holds every number shown on the payslip.
+model SalaryLine {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  runId              String    @db.Uuid
+  run                SalaryRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  userId             String    @db.Uuid
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  monthlySalaryPaise Int
+  basePaise          Int
+  deductionPaise     Int
+  nightPayPaise      Int
+  adjustmentPaise    Int
+  netPaise           Int
+  breakdown          Json
+  updatedAt          DateTime  @updatedAt
+
+  @@unique([runId, userId])
+  @@map("salary_lines")
+}
+
+model SalaryAdjustment {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  runId       String    @db.Uuid
+  run         SalaryRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  userId      String    @db.Uuid
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// + bonus / − deduction, in paise.
+  amountPaise Int
+  note        String
+  createdById String    @db.Uuid
+  createdAt   DateTime  @default(now())
+
+  @@index([runId, userId])
+  @@map("salary_adjustments")
+}
+
+// ---------- Documents ----------
+
+enum DocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Document {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  userId       String         @db.Uuid
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title        String
+  /// "id_proof", "contract", "other"
+  category     String         @default("other")
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  /// Path inside the storage driver (local disk now, R2 later).
+  storageKey   String         @unique
+  uploadedById String         @db.Uuid
+  /// Staff uploads wait for review; a rejected one is replaced by a new upload. Admin uploads are approved.
+  status       DocumentStatus @default(APPROVED)
+  reviewNote   String?
+  reviewedById String?        @db.Uuid
+  reviewedAt   DateTime?
+  createdAt    DateTime       @default(now())
+
+  @@index([userId])
+  @@map("documents")
+}
+
+// ---------- Notifications ----------
+
+/// In-app notifications. `type` + `params` are translated when shown, so they follow the reader's language.
+model Notification {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// e.g. "leave_approved", "auto_checkout", "comp_off_earned", "night_reminder"
+  type      String
+  params    Json      @default("{}")
+  /// Path inside the app (without the language), e.g. "/leave".
+  href      String?
+  /// Stops the same reminder being sent twice.
+  dedupeKey String?   @unique
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+// ---------- QR sign-in ----------
+
+/// One-time sign-in code an admin shows on screen; the staff member scans it on their phone. Valid 5 minutes.
+model LoginQrToken {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  userId      String    @db.Uuid
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdById String    @db.Uuid
+  createdAt   DateTime  @default(now())
+
+  @@index([userId])
+  @@map("login_qr_tokens")
+}
+
+/// What a staff member is working on that day, written by them on the home screen.
+model WorkNote {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workDate  DateTime @db.Date
+  text      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, workDate])
+  @@map("work_notes")
+}

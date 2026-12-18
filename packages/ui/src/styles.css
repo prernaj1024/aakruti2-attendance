@@ -1,0 +1,36 @@
+/*
+ * AAKRUTI design system styles. Import after Tailwind in the app:
+ *   @import "tailwindcss";
+ *   @import "@aakruti/ui/styles.css";
+ */
+@import "./theme.css";
+
+@layer base {
+  html {
+    background-color: var(--color-background);
+    color: var(--color-text);
+    font-family: var(--font-en);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Hindi pages switch the whole UI to the Devanagari font. */
+  html[lang="hi"] {
+    font-family: var(--font-hi);
+  }
+
+  body {
+    min-height: 100dvh;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
+  }
+
+  a {
+    color: var(--color-link);
+  }
+  a:hover {
+    color: var(--color-link-hover);
+  }
+}

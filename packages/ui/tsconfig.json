@@ -1,0 +1,4 @@
+{
+  "extends": "@aakruti/config/tsconfig/library.json",
+  "include": ["src"]
+}

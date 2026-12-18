@@ -1,0 +1,23 @@
+{
+  "name": "aakruti",
+  "private": true,
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:generate": "pnpm --filter @aakruti/db generate",
+    "db:migrate": "pnpm --filter @aakruti/db migrate",
+    "db:seed": "pnpm --filter @aakruti/db seed",
+    "db:studio": "pnpm --filter @aakruti/db studio"
+  },
+  "devDependencies": {
+    "turbo": "^2",
+    "typescript": "^5"
+  }
+}

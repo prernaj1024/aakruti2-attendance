@@ -1,0 +1,31 @@
+{
+  "name": "@aakruti/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./rbac": "./src/rbac/index.ts",
+    "./auth": "./src/auth/index.ts",
+    "./attendance": "./src/attendance/index.ts",
+    "./staff": "./src/staff/index.ts",
+    "./calendar": "./src/calendar.ts",
+    "./leave": "./src/leave/index.ts",
+    "./salary": "./src/salary/index.ts",
+    "./notifications": "./src/notifications/index.ts",
+    "./documents": "./src/documents/index.ts",
+    "./settings": "./src/settings/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "@aakruti/config": "workspace:*",
+    "typescript": "^5",
+    "vitest": "^3"
+  }
+}

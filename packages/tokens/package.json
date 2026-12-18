@@ -1,0 +1,19 @@
+{
+  "name": "@aakruti/tokens",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build:css": "tsx scripts/build-css.ts"
+  },
+  "devDependencies": {
+    "@aakruti/config": "workspace:*",
+    "@types/node": "^24.19.2",
+    "tsx": "^4",
+    "typescript": "^5"
+  }
+}

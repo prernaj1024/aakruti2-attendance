@@ -1,0 +1,44 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# builds
+.next/
+out/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+
+# env files — never commit secrets
+.env
+.env.*
+!.env.example
+
+# local uploads (development storage driver)
+storage/
+
+# logs and OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# editors
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# test output
+coverage/
+playwright-report/
+test-results/
+
+# generated Prisma client
+packages/db/src/generated/
+
+# real payslip sample (personal data)
+sample-payslip-*.pdf
+
+# local editor config
+.claude/
