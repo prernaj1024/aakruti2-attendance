@@ -3,9 +3,8 @@ import Link from "next/link";
 import { AuthShell } from "@/features/auth/components/auth-shell";
 import { QrLogin } from "@/features/auth/components/qr-login";
 import { StaffLoginForm } from "@/features/auth/components/staff-login-form";
-import { DemoLogin } from "@/features/demo/components/demo-login";
+import { DemoLoginSlot } from "@/features/demo/components/demo-login-slot";
 import { getDictionary } from "@/lib/i18n";
-import { serverEnv } from "@/lib/server/env";
 
 export const metadata: Metadata = { title: "Sign in" };
 
@@ -27,7 +26,7 @@ export default async function StaffLoginPage() {
         </>
       }
     >
-      {serverEnv.demoMode && <DemoLogin t={t} locale={locale} />}
+      <DemoLoginSlot t={t} locale={locale} />
       <StaffLoginForm t={t} locale={locale} />
       <div className="flex items-center gap-3 text-xs font-semibold text-text-muted uppercase">
         <span className="h-px flex-1 bg-border" />
