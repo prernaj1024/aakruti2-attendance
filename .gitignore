@@ -42,3 +42,4 @@ sample-payslip-*.pdf
 
 # local editor config
 .claude/
+.vercel
