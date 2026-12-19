@@ -7,6 +7,7 @@ import { ACCESS_COOKIE } from "@/features/auth/server/cookies";
 import { AuthError } from "@/features/auth/server/errors";
 import { principalFromAccessToken } from "@/features/auth/server/principal";
 import type { RequestContext } from "@/features/auth/server/service";
+import { demoBlocked } from "@/features/demo/server/guard";
 import { serverEnv } from "./env";
 import { AppError } from "./errors";
 
@@ -96,6 +97,9 @@ export function authed<Ctx = Record<string, never>>(
       const principal = await principalFromAccessToken(bearer ?? cookie);
       if (!principal) return errorResponse(401, "unauthenticated");
       if (options.permission) authorize(principal, options.permission);
+      if (serverEnv.demoMode && WRITE_METHODS.has(req.method) && (await demoBlocked(req.nextUrl.pathname))) {
+        return errorResponse(403, "demo_read_only");
+      }
       return await handler({ req, principal, params: await context.params });
     } catch (err) {
       return mapError(err);

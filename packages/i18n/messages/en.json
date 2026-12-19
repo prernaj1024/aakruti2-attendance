@@ -122,8 +122,17 @@
     "qrIsCheckIn": "That's the check-in code. Sign in first, then use it from the home screen.",
     "or": "or"
   },
+  "demo": {
+    "title": "Live demo",
+    "body": "Sign in with one click and look around. Everyone in it is fictional.",
+    "tryAdmin": "Try as Admin",
+    "tryStaff": "Try as Staff",
+    "note": "Changes are wiped every night. Passwords, PINs, settings and uploads are switched off."
+  },
   "errors": {
     "generic": "Something went wrong. Please try again.",
+    "demo_read_only": "This is switched off in the live demo.",
+    "demo_not_ready": "The demo is being set up. Try again in a minute.",
     "network": "Can't reach the server. Check the internet connection.",
     "invalid_credentials": "Those sign-in details are not correct.",
     "account_locked": "Too many attempts. Try again in {minutes} minutes.",

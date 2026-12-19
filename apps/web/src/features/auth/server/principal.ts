@@ -2,6 +2,8 @@ import "server-only";
 import { requiresMfa } from "@aakruti/core/auth";
 import { isPermission, type Permission, type Principal } from "@aakruti/core/rbac";
 import { db } from "@aakruti/db";
+import { DEMO_ADMIN_EMAIL } from "@/features/demo/server/accounts";
+import { serverEnv } from "@/lib/server/env";
 import { verifyAccessToken } from "./tokens";
 
 /**
@@ -24,6 +26,7 @@ export async function principalFromAccessToken(token: string | undefined | null)
       user: {
         select: {
           status: true,
+          email: true,
           totpEnabledAt: true,
           roles: {
             select: {
@@ -43,7 +46,9 @@ export async function principalFromAccessToken(token: string | undefined | null)
 
   // Admins without an authenticator get no permissions at all until they set
   // one up — every permission-guarded route then answers 403 automatically.
-  const mfaSetupRequired = requiresMfa(roles) && !session.user.totpEnabledAt;
+  // The public demo's admin is the one exception (visitors can't set one up).
+  const isDemoAdmin = serverEnv.demoMode && session.user.email === DEMO_ADMIN_EMAIL;
+  const mfaSetupRequired = requiresMfa(roles) && !session.user.totpEnabledAt && !isDemoAdmin;
 
   const permissions = new Set<Permission>();
   if (!mfaSetupRequired) {

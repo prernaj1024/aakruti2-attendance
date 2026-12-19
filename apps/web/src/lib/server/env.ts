@@ -23,4 +23,12 @@ export const serverEnv = {
   get isProduction() {
     return process.env.NODE_ENV === "production";
   },
+  /** Public portfolio demo: one-click sign-in, fictional data, risky actions blocked. Never set on a real deployment. */
+  get demoMode() {
+    return process.env.DEMO_MODE === "true";
+  },
+  /** Vercel Cron sends this as a bearer token; protects the nightly demo reset. */
+  get cronSecret() {
+    return process.env.CRON_SECRET ?? null;
+  },
 };

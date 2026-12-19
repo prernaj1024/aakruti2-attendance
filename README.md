@@ -90,6 +90,28 @@ For a production-style run: `pnpm --filter @aakruti/web build`, then `pnpm --fil
 
 Design-system showcase (development only): http://localhost:3000/en/dev/ui · http://localhost:3000/hi/dev/ui
 
+## Public demo (Vercel + Neon)
+
+With `DEMO_MODE=true` the same app runs as a portfolio demo on **its own database**:
+
+- The sign-in pages show **Try as Admin** and **Try as Staff** — one click, no password. The demo admin needs no authenticator.
+- Test mode is on, so visitors check in with a button (no kiosk QR, no GPS), from any device.
+- Things that could lock other visitors out or break the demo are refused with `demo_read_only`: authenticator and session changes, the demo accounts' PIN / phone / status, workshop and shift settings, test mode, kiosks, uploads and imports.
+- `GET /api/v1/demo/reset` (Vercel Cron, 2:00 am IST, bearer `CRON_SECRET`) wipes visitors' changes and rebuilds fictional data around today's date: two finished months (the older one locked, so payslips exist), this month so far, a correction and a leave request waiting for the admin.
+
+Deploy:
+
+1. Create a free Postgres database on [Neon](https://neon.tech) and copy its **pooled** connection string.
+2. From this folder, prepare that database once:
+   ```powershell
+   $env:DATABASE_URL="<neon connection string>"
+   pnpm --filter @aakruti/db migrate:deploy
+   pnpm db:seed
+   ```
+3. On [Vercel](https://vercel.com): **Add New → Project**, import this repo, set **Root Directory** to `apps/web` (framework: Next.js).
+4. Environment variables: `DATABASE_URL` (Neon), `AUTH_SECRET` and `TOTP_ENC_KEY` (new random values — commands in `.env.example`), `APP_URL` (the Vercel URL), `TZ_BUSINESS=Asia/Kolkata`, `DEMO_MODE=true`, `CRON_SECRET` (any long random string).
+5. Deploy. The first click on a demo button builds the demo data; after that the cron rebuilds it nightly.
+
 ## Layout
 
 ```

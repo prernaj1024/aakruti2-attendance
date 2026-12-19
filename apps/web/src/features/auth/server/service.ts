@@ -102,13 +102,18 @@ async function loginWithQr(rawToken: string, deviceId: string | undefined, ctx: 
   return startSession(token.userId, roles, identifier, deviceId, ctx, "qr");
 }
 
+/** Public demo only (the route checks DEMO_MODE): signs in a fictional account without a secret. */
+export async function loginDemoUser(userId: string, ctx: RequestContext): Promise<IssuedTokens> {
+  return startSession(userId, await rolesOf(userId), `demo:${userId}`, undefined, ctx, "demo");
+}
+
 async function startSession(
   userId: string,
   roles: string[],
   identifier: string,
   deviceId: string | undefined,
   ctx: RequestContext,
-  method: "password" | "qr",
+  method: "password" | "qr" | "demo",
 ): Promise<IssuedTokens> {
   const lifetime = refreshLifetimeSeconds(roles, ctx.clientType);
   const expiresAt = new Date(Date.now() + lifetime * 1000);
