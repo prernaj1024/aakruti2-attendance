@@ -8,6 +8,13 @@ onlyBuiltDependencies:
   - "@prisma/client"
   - esbuild
 
+overrides:
+  cross-spawn@^7: ^7.1.1
+  effect@^3: ^3.22.1
+  unzipper@^0.12: ^0.12.5
+  semver@^6: ^6.3.2
+  semver@^7: ^7.8.6
+
 ignoredBuiltDependencies:
   - sharp
   - unrs-resolver
