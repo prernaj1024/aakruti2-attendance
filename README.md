@@ -2,6 +2,8 @@
 
 Attendance & staff management for AAKRUTI Jewel Creation — a full-stack web app (English + Hindi) for a ~20-person workshop. It handles check-in with an anti-proxy QR, leave, night-shift pay and monthly salary with payslips.
 
+**Live demo: [aakruti2-attendance.vercel.app](https://aakruti2-attendance.vercel.app)** — click "Try as Admin" or "Try as Staff", no password needed. The data is fictional and resets every night.
+
 Product plan: [PLAN.md](PLAN.md) · How it is built: [ARCHITECTURE.md](ARCHITECTURE.md) · Approved mockups: [design/mockups](design/mockups/README.md)
 
 ## Screenshots
